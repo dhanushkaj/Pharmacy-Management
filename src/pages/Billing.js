@@ -2887,6 +2887,13 @@ export default function Billing() {
                 <span style={{ textAlign: 'right' }}>-{(createdBilling.discountAmount || 0).toFixed(2)}</span>
               </div>
             )}
+
+            {createdBilling.returnRefundTotal > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 60px', gap: '2px', marginBottom: 0 }}>
+                <span>Return Refund</span>
+                <span style={{ textAlign: 'right' }}>-{createdBilling.returnRefundTotal.toFixed(2)}</span>
+              </div>
+            )}
             
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 60px', gap: '2px', fontSize: '10px', fontWeight: 'bold', borderTop: '1px solid #000', paddingTop: 1, marginTop: 1 }}>
               <span>TOTAL</span>

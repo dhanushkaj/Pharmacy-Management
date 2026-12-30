@@ -11,6 +11,31 @@ function useDebounced(value, delay = 300) {
   return v;
 }
 
+function generateProductCode() {
+  const letters =
+    String.fromCharCode(65 + Math.floor(Math.random() * 26)) +
+    String.fromCharCode(65 + Math.floor(Math.random() * 26));
+  const digits = String(Math.floor(1000 + Math.random() * 9000));
+  return letters + digits;
+}
+
+const createEmptyProductForm = (supplierId = "") => ({
+  productCode: "",
+  name: "",
+  genericName: "",
+  categoryId: "",
+  supplierId,
+  expiryDate: "",
+  description: "",
+  barcode: "",
+  minStock: "",
+  maxStock: "",
+  maxDiscount: "",
+  patientInstructions: "",
+  binLocation: "",
+  packSize: "",
+});
+
 const PurchaseOrder = () => {
   const navigate = useNavigate();
 
@@ -44,13 +69,7 @@ const PurchaseOrder = () => {
   // Quick Product Creation Modal state
   const [showProductModal, setShowProductModal] = useState(false);
   const [categories, setCategories] = useState([]);
-  const [newProduct, setNewProduct] = useState({
-    productCode: "",
-    name: "",
-    categoryId: "",
-    description: "",
-    barcode: "",
-  });
+  const [newProduct, setNewProduct] = useState(() => createEmptyProductForm());
   const [creatingProduct, setCreatingProduct] = useState(false);
 
   // --------- ROLE GATE (reworked)
@@ -386,44 +405,43 @@ const PurchaseOrder = () => {
 
   // --- Open product modal
   function openProductModal() {
-    setNewProduct({
-      productCode: "",
-      name: "",
-      categoryId: "",
-      description: "",
-    });
+    setNewProduct(createEmptyProductForm(supplierId));
     setShowProductModal(true);
   }
 
   // --- Close product modal
   function closeProductModal() {
     setShowProductModal(false);
-    setNewProduct({
-      productCode: "",
-      name: "",
-      categoryId: "",
-      description: "",
-    });
+    setNewProduct(createEmptyProductForm(supplierId));
   }
 
   // --- Create new product
   async function handleCreateProduct(e) {
     e.preventDefault();
     
-    if (!newProduct.productCode.trim()) return alert("Product code is required");
     if (!newProduct.name.trim()) return alert("Product name is required");
     if (!newProduct.categoryId) return alert("Category is required");
 
     setCreatingProduct(true);
     try {
+      const productCode = newProduct.productCode.trim() || generateProductCode();
       // Auto-generate barcode if blank
       const barcode = newProduct.barcode?.trim() || String(Math.floor(100000000000 + Math.random() * 900000000000));
       const payload = {
-        productCode: newProduct.productCode.trim(),
+        productCode,
         name: newProduct.name.trim(),
+        genericName: newProduct.genericName.trim() || null,
         categoryId: Number(newProduct.categoryId),
+        supplierId: newProduct.supplierId ? Number(newProduct.supplierId) : null,
+        expiryDate: newProduct.expiryDate || null,
         description: newProduct.description.trim() || null,
         barcode,
+        minStock: newProduct.minStock === "" ? null : Number(newProduct.minStock),
+        maxStock: newProduct.maxStock === "" ? null : Number(newProduct.maxStock),
+        maxDiscount: newProduct.maxDiscount === "" ? null : Number(newProduct.maxDiscount),
+        patientInstructions: newProduct.patientInstructions.trim() || null,
+        binLocation: newProduct.binLocation.trim() || null,
+        packSize: newProduct.packSize.trim() || null,
       };
 
       const data = await api('/api/products', {
@@ -812,19 +830,31 @@ const PurchaseOrder = () => {
             <form onSubmit={handleCreateProduct}>
               <div style={{ marginBottom: 16 }}>
                 <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
-                  Product Code *
+                  Product Code
                 </label>
-                <input
-                  type="text"
-                  value={newProduct.productCode}
-                  onChange={(e) =>
-                    setNewProduct({ ...newProduct, productCode: e.target.value })
-                  }
-                  placeholder="e.g., AA1234"
-                  style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
-                  disabled={creatingProduct}
-                  required
-                />
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    type="text"
+                    value={newProduct.productCode}
+                    onChange={(e) =>
+                      setNewProduct({ ...newProduct, productCode: e.target.value.toUpperCase() })
+                    }
+                    placeholder="Auto-generate if empty"
+                    pattern="[A-Za-z]{2}[0-9]{4}"
+                    title="Use 2 letters followed by 4 digits, e.g., AB1234"
+                    maxLength={6}
+                    style={{ flex: 1, padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
+                    disabled={creatingProduct}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setNewProduct({ ...newProduct, productCode: generateProductCode() })}
+                    style={{ padding: "8px 12px", borderRadius: 4, border: "1px solid #1890ff", background: "#1890ff", color: "#fff" }}
+                    disabled={creatingProduct}
+                  >
+                    Auto
+                  </button>
+                </div>
               </div>
 
               <div style={{ marginBottom: 16 }}>
@@ -864,30 +894,75 @@ const PurchaseOrder = () => {
                 </select>
               </div>
 
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
+                  Generic Name
+                </label>
+                <input
+                  type="text"
+                  value={newProduct.genericName}
+                  onChange={(e) => setNewProduct({ ...newProduct, genericName: e.target.value })}
+                  style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
+                  disabled={creatingProduct}
+                />
+              </div>
+
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
+                  Supplier
+                </label>
+                <select
+                  value={newProduct.supplierId}
+                  onChange={(e) => setNewProduct({ ...newProduct, supplierId: e.target.value })}
+                  style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
+                  disabled={creatingProduct}
+                >
+                  <option value="">Select Supplier</option>
+                  {suppliers.map((supplier) => (
+                    <option key={supplier.supplierId} value={supplier.supplierId}>
+                      {supplier.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
+                  Expiry Date
+                </label>
+                <input
+                  type="date"
+                  value={newProduct.expiryDate}
+                  onChange={(e) => setNewProduct({ ...newProduct, expiryDate: e.target.value })}
+                  style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
+                  disabled={creatingProduct}
+                />
+              </div>
+
               <div style={{ marginBottom: 24 }}>
-                              <div style={{ marginBottom: 16 }}>
-                                <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
-                                  Barcode
-                                </label>
-                                <div style={{ display: "flex", gap: 8 }}>
-                                  <input
-                                    type="text"
-                                    value={newProduct.barcode}
-                                    onChange={(e) => setNewProduct({ ...newProduct, barcode: e.target.value })}
-                                    placeholder="Auto-generated if blank"
-                                    style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
-                                    disabled={creatingProduct}
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => setNewProduct({ ...newProduct, barcode: String(Math.floor(100000000000 + Math.random() * 900000000000)) })}
-                                    style={{ padding: "8px 12px", borderRadius: 4, border: "1px solid #1890ff", background: "#1890ff", color: "#fff" }}
-                                    disabled={creatingProduct}
-                                  >
-                                    Generate Barcode
-                                  </button>
-                                </div>
-                              </div>
+                <div style={{ marginBottom: 16 }}>
+                  <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
+                    Barcode
+                  </label>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      type="text"
+                      value={newProduct.barcode}
+                      onChange={(e) => setNewProduct({ ...newProduct, barcode: e.target.value })}
+                      placeholder="Auto-generated if blank"
+                      style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
+                      disabled={creatingProduct}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setNewProduct({ ...newProduct, barcode: String(Math.floor(100000000000 + Math.random() * 900000000000)) })}
+                      style={{ padding: "8px 12px", borderRadius: 4, border: "1px solid #1890ff", background: "#1890ff", color: "#fff" }}
+                      disabled={creatingProduct}
+                    >
+                      Generate Barcode
+                    </button>
+                  </div>
+                </div>
                 <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
                   Description
                 </label>
@@ -901,6 +976,96 @@ const PurchaseOrder = () => {
                   style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
                   disabled={creatingProduct}
                 />
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 16 }}>
+                <div>
+                  <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
+                    Min Stock
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={newProduct.minStock}
+                    onChange={(e) => setNewProduct({ ...newProduct, minStock: e.target.value })}
+                    style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
+                    disabled={creatingProduct}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
+                    Max Stock
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={newProduct.maxStock}
+                    onChange={(e) => setNewProduct({ ...newProduct, maxStock: e.target.value })}
+                    style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
+                    disabled={creatingProduct}
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
+                  Max Discount %
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  value={newProduct.maxDiscount}
+                  onChange={(e) => setNewProduct({ ...newProduct, maxDiscount: e.target.value })}
+                  style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
+                  disabled={creatingProduct}
+                />
+              </div>
+
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
+                  Patient Instructions
+                </label>
+                <input
+                  type="text"
+                  value={newProduct.patientInstructions}
+                  onChange={(e) => setNewProduct({ ...newProduct, patientInstructions: e.target.value })}
+                  placeholder="e.g., after meals"
+                  style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
+                  disabled={creatingProduct}
+                />
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 16 }}>
+                <div>
+                  <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
+                    Bin Location
+                  </label>
+                  <input
+                    type="text"
+                    value={newProduct.binLocation}
+                    onChange={(e) => setNewProduct({ ...newProduct, binLocation: e.target.value })}
+                    placeholder="A1-03"
+                    style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
+                    disabled={creatingProduct}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
+                    Pack Size
+                  </label>
+                  <input
+                    type="text"
+                    value={newProduct.packSize}
+                    onChange={(e) => setNewProduct({ ...newProduct, packSize: e.target.value })}
+                    placeholder="e.g. 10x10"
+                    style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ddd" }}
+                    disabled={creatingProduct}
+                  />
+                </div>
               </div>
 
               <div style={{ display: "flex", gap: 12, justifyContent: "flex-end" }}>

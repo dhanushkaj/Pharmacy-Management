@@ -237,7 +237,7 @@ const SupplierPayment = () => {
       setError("Payment date is required");
       return false;
     }
-    if (paymentMethod === "CHECK" && !chequeDate) {
+    if (paymentMethod === "CHEQUE" && !chequeDate) {
       setError("Cheque date is mandatory for cheque payments");
       return false;
     }
@@ -258,7 +258,7 @@ const SupplierPayment = () => {
       paymentAmount: parseFloat(paymentAmount),
       paymentDate: paymentDate,
       paymentMethod: paymentMethod,
-      chequeDate: paymentMethod === "CHECK" ? chequeDate : null,
+      chequeDate: paymentMethod === "CHEQUE" ? chequeDate : null,
       chequeNumber: chequeNumber || null,
       remarks: remarks
     };
@@ -511,13 +511,13 @@ const SupplierPayment = () => {
                     >
                       <option value="CASH">Cash</option>
                       <option value="BANK_TRANSFER">Bank Transfer</option>
-                      <option value="CHECK">Cheque</option>
+                      <option value="CHEQUE">Cheque</option>
                       <option value="CARD">Card</option>
                       <option value="OTHER">Other</option>
                     </select>
                   </div>
 
-                  {paymentMethod === "CHECK" && (
+                  {paymentMethod === "CHEQUE" && (
                     <>
                       <div>
                         <label style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>
@@ -1043,9 +1043,9 @@ const SupplierPayment = () => {
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span>Method:</span>
-                  <b>{payment.paymentMethod}</b>
+                  <b>{payment.paymentMethod === 'CHECK' ? 'CHEQUE' : payment.paymentMethod}</b>
                 </div>
-                {payment.paymentMethod === 'CHECK' && payment.chequeNumber && (
+                {(payment.paymentMethod === 'CHEQUE' || payment.paymentMethod === 'CHECK') && payment.chequeNumber && (
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span>Cheque #:</span>
                     <b>{payment.chequeNumber}</b>

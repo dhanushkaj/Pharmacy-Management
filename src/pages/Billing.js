@@ -57,6 +57,7 @@ export default function Billing() {
   const [historyBillIndex, setHistoryBillIndex] = useState(0);
   const [historyItemIndex, setHistoryItemIndex] = useState(0);
   const [historySearch, setHistorySearch] = useState('');
+  const [isRebilling, setIsRebilling] = useState(false);
 
   // Billing return (Ctrl+R)
   const [showReturnModal, setShowReturnModal] = useState(false);
@@ -449,45 +450,48 @@ export default function Billing() {
 
   // Enhanced: Show all price levels FIFO (latest first, even if stock is zero)
   //           Prepare for keyboard navigation in modal
+  const getInventoryPriceOptions = async (product, quantity) => {
+    let data = await api(`/api/products/${product.productId}/inventory`, { token });
+    if (!Array.isArray(data) || data.length === 0) return [];
+
+    data = data.slice().sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+    const priceGroups = {};
+    data.forEach(item => {
+      const price = parseFloat(item.price) || 0;
+      if (!priceGroups[price]) {
+        priceGroups[price] = {
+          price,
+          totalStock: 0,
+          items: [],
+          latestDate: item.createdAt ? new Date(item.createdAt) : new Date(0)
+        };
+      }
+      priceGroups[price].totalStock += item.stock || 0;
+      priceGroups[price].items.push(item);
+      if (item.createdAt && new Date(item.createdAt) > priceGroups[price].latestDate) {
+        priceGroups[price].latestDate = new Date(item.createdAt);
+      }
+    });
+
+    return Object.values(priceGroups)
+      .sort((a, b) => {
+        if (b.latestDate - a.latestDate !== 0) return b.latestDate - a.latestDate;
+        return b.price - a.price;
+      })
+      .map(option => ({ ...option, quantity }));
+  };
+
   const fetchInventoryForProduct = async (product, quantity) => {
     if (!product || !product.productId) {
       console.error('Invalid product in fetchInventoryForProduct:', product);
       return;
     }
     try {
-      let data = await api(`/api/products/${product.productId}/inventory`, { token });
-      if (!data || data.length === 0) {
+      const options = await getInventoryPriceOptions(product, quantity);
+      if (options.length === 0) {
         alert('No inventory found for this product! Please add inventory first.');
         return;
       }
-      // Sort inventory by createdAt ascending (FIFO: oldest first)
-      data = data.slice().sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-      // Group by selling price and track latest date for each price group
-      const priceGroups = {};
-      data.forEach(item => {
-        const price = parseFloat(item.price) || 0;
-        if (!priceGroups[price]) {
-          priceGroups[price] = {
-            price,
-            totalStock: 0,
-            items: [],
-            latestDate: item.createdAt ? new Date(item.createdAt) : new Date(0)
-          };
-        }
-        priceGroups[price].totalStock += item.stock || 0;
-        priceGroups[price].items.push(item);
-        // Track latest date for this price group
-        if (item.createdAt && new Date(item.createdAt) > priceGroups[price].latestDate) {
-          priceGroups[price].latestDate = new Date(item.createdAt);
-        }
-      });
-      // Sort price options: latest date first (FIFO), then by price desc
-      let options = Object.values(priceGroups).sort((a, b) => {
-        if (b.latestDate - a.latestDate !== 0) return b.latestDate - a.latestDate;
-        return b.price - a.price;
-      });
-      // Always show all price levels, even if stock is zero
-      options = options.map(opt => ({ ...opt, quantity }));
       if (options.length === 1) {
         addProductToCart(product, quantity, options[0].price);
       } else {
@@ -499,6 +503,75 @@ export default function Billing() {
     } catch (err) {
       console.error('Failed to fetch inventory:', err);
       alert('Failed to fetch inventory: ' + err.message);
+    }
+  };
+
+  const handleRebillHistoryBill = async (bill) => {
+    if (!bill?.items?.length) {
+      alert('This bill has no items to add to the cart.');
+      return;
+    }
+
+    setIsRebilling(true);
+    try {
+      const rebillItems = await Promise.all(bill.items.map(async (item) => {
+        const product = allProducts.find(candidate => candidate.productId === item.productId);
+        if (!product) {
+          throw new Error(`Product "${item.productName}" is no longer available.`);
+        }
+
+        const quantity = Number(item.quantity);
+        if (!Number.isInteger(quantity) || quantity <= 0) {
+          throw new Error(`Invalid quantity for "${item.productName}".`);
+        }
+
+        const priceOptions = await getInventoryPriceOptions(product, quantity);
+        if (priceOptions.length === 0) {
+          throw new Error(`No current inventory price found for "${item.productName}".`);
+        }
+
+        const unitPrice = priceOptions[0].price;
+        return {
+          product,
+          quantity,
+          unitPrice,
+          activeDiscount: product.activeDiscount ? Number(product.activeDiscount) : 0,
+          subtotal: quantity * unitPrice,
+        };
+      }));
+
+      setCartItems(currentItems => {
+        const updatedItems = [...currentItems];
+        rebillItems.forEach(rebillItem => {
+          const existingIndex = updatedItems.findIndex(item =>
+            item && item.product && !item.isReturn &&
+            item.product.productId === rebillItem.product.productId &&
+            item.unitPrice === rebillItem.unitPrice
+          );
+          if (existingIndex >= 0) {
+            const existingItem = updatedItems[existingIndex];
+            const quantity = existingItem.quantity + rebillItem.quantity;
+            updatedItems[existingIndex] = {
+              ...existingItem,
+              quantity,
+              subtotal: quantity * existingItem.unitPrice,
+            };
+          } else {
+            updatedItems.push(rebillItem);
+          }
+        });
+        return updatedItems;
+      });
+
+      setShowCustomerHistory(false);
+      setSelectedHistoryBill(null);
+      setSelectedHistoryItem(null);
+      alert(`Added ${rebillItems.length} item(s) from bill ${bill.billingNumber} to the cart at current prices.`);
+    } catch (err) {
+      console.error('Failed to rebill past bill:', err);
+      alert(`Could not add bill ${bill.billingNumber} to the cart: ${err.message}`);
+    } finally {
+      setIsRebilling(false);
     }
   };
 
@@ -2995,9 +3068,25 @@ export default function Billing() {
                   </>
                 ) : (
                   <div>
-                    <button onClick={() => { setSelectedHistoryBill(null); setSelectedHistoryItem(null); }} style={{ marginBottom: 12, padding: '6px 16px', background: '#eee', border: '1px solid #ccc', borderRadius: 4, cursor: 'pointer' }}>
-                      ← Back to Bills
-                    </button>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                      <button onClick={() => { setSelectedHistoryBill(null); setSelectedHistoryItem(null); }} style={{ padding: '6px 16px', background: '#eee', border: '1px solid #ccc', borderRadius: 4, cursor: 'pointer' }}>
+                        ← Back to Bills
+                      </button>
+                      <button
+                        onClick={() => handleRebillHistoryBill(selectedHistoryBill)}
+                        disabled={isRebilling || !selectedHistoryBill.items?.length}
+                        style={{
+                          padding: '6px 16px',
+                          background: isRebilling ? '#9e9e9e' : '#2e7d32',
+                          color: '#fff',
+                          border: 'none',
+                          borderRadius: 4,
+                          cursor: isRebilling ? 'wait' : 'pointer',
+                        }}
+                      >
+                        {isRebilling ? 'Adding to Cart…' : '↻ Rebill This Bill'}
+                      </button>
+                    </div>
                     <h4 style={{ marginBottom: 8 }}>Bill #{selectedHistoryBill.billingNumber} — {new Date(selectedHistoryBill.billingDate).toLocaleDateString()} — Discount: {selectedHistoryBill.discountPercentage || 0}%</h4>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                       <thead>

@@ -52,8 +52,13 @@ public class SupplierPaymentService {
             throw new RuntimeException("Payment amount exceeds invoice remaining balance");
         }
 
-        // Validate cheque date if payment method is CHECK
-        if ("CHECK".equalsIgnoreCase(request.getPaymentMethod()) && request.getChequeDate() == null) {
+        String paymentMethod = request.getPaymentMethod();
+        if ("CHECK".equalsIgnoreCase(paymentMethod)) {
+            paymentMethod = "CHEQUE";
+        }
+
+        // Validate cheque date if payment method is CHEQUE
+        if ("CHEQUE".equalsIgnoreCase(paymentMethod) && request.getChequeDate() == null) {
             throw new RuntimeException("Cheque date is mandatory for cheque payments");
         }
 
@@ -67,7 +72,7 @@ public class SupplierPaymentService {
                 .supplier(supplier)
                 .paymentAmount(request.getPaymentAmount())
                 .paymentDate(request.getPaymentDate())
-                .paymentMethod(request.getPaymentMethod())
+                .paymentMethod(paymentMethod)
                 .chequeDate(request.getChequeDate())
                 .chequeNumber(request.getChequeNumber())
                 .paymentStatus("COMPLETED")          // Payment recorded as completed

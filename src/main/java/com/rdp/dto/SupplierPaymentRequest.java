@@ -11,8 +11,8 @@ public class SupplierPaymentRequest {
     private Long supplierId;                // Supplier
     private BigDecimal paymentAmount;       // How much we're paying
     private LocalDate paymentDate;          // When payment was made
-    private String paymentMethod;           // CASH, CHECK, BANK_TRANSFER
-    private LocalDate chequeDate;           // Date on cheque (required if method=CHECK)
+    private String paymentMethod;           // CASH, CHEQUE, BANK_TRANSFER
+    private LocalDate chequeDate;           // Date on cheque (required if method=CHEQUE)
     private String chequeNumber;            // Cheque number (optional)
     private String remarks;                 // Additional notes
 }

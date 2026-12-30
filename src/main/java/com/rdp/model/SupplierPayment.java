@@ -53,11 +53,11 @@ public class SupplierPayment extends BaseAuditableEntity {
     private LocalDate paymentDate;          // When the payment was made
 
     @Column(name = "payment_method", nullable = false, length = 20)
-    private String paymentMethod;           // CASH, CHECK, BANK_TRANSFER, etc.
+    private String paymentMethod;           // CASH, CHEQUE, BANK_TRANSFER, etc.
 
     // Cheque-specific fields
     @Column(name = "cheque_date")
-    private LocalDate chequeDate;           // Date on the cheque (MANDATORY if method is CHECK)
+    private LocalDate chequeDate;           // Date on the cheque (MANDATORY if method is CHEQUE)
 
     @Column(name = "cheque_number", length = 50)
     private String chequeNumber;            // Cheque number (OPTIONAL)

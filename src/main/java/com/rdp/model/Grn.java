@@ -62,8 +62,14 @@ public class Grn extends BaseAuditableEntity {
     @Column(name = "payment_due_days")
     private Integer paymentDueDays;
 
+    @Column(name = "payment_method", length = 20)
+    private String paymentMethod;
+
     @Column(name = "cheque_date")
     private LocalDate chequeDate;
+
+    @Column(name = "cheque_number", length = 50)
+    private String chequeNumber;
     
     @Column(name="grn_code")
     private String grnCode;

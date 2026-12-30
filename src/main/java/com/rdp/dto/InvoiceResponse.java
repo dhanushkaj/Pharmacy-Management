@@ -16,6 +16,9 @@ public class InvoiceResponse {
     private LocalDate invoiceDate;
     private BigDecimal invoiceAmount;
     private LocalDate paymentDueDate;
+    private String paymentMethod;
+    private LocalDate chequeDate;
+    private String chequeNumber;
     private String paymentStatus;           // UNPAID, PARTIAL, PAID
     private BigDecimal amountPaid;
     private BigDecimal amountRemaining;

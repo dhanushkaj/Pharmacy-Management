@@ -50,7 +50,9 @@ public class GrnService {
             .paid(request.paid() != null ? request.paid() : false)
             .paymentDueDate(request.paymentDueDate())
             .paymentDueDays(request.paymentDueDays())
+            .paymentMethod(request.paymentMethod())
             .chequeDate(request.chequeDate())
+            .chequeNumber(request.chequeNumber())
             .build();
 
         for (GrnItemRequest itemRequest : request.items()) {
@@ -160,7 +162,9 @@ public class GrnService {
         grn.setPaid(request.paid() != null ? request.paid() : false);
         grn.setPaymentDueDate(request.paymentDueDate());
         grn.setPaymentDueDays(request.paymentDueDays());
+        grn.setPaymentMethod(request.paymentMethod());
         grn.setChequeDate(request.chequeDate());
+        grn.setChequeNumber(request.chequeNumber());
 
         grn.getItems().clear();
         for (GrnItemRequest itemRequest : request.items()) {
@@ -286,7 +290,9 @@ public class GrnService {
             grn.getPaid(),
             grn.getPaymentDueDate(),
             grn.getPaymentDueDays(),
+            grn.getPaymentMethod(),
             grn.getChequeDate(),
+            grn.getChequeNumber(),
             itemResponses
         );
         }

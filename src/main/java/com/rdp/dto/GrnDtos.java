@@ -26,7 +26,9 @@ public class GrnDtos {
             Boolean paid,
             LocalDate paymentDueDate,
             Integer paymentDueDays,
-            LocalDate chequeDate
+            String paymentMethod,
+            LocalDate chequeDate,
+            String chequeNumber
     ) {}
 
     public record UpdateGrnRequest(
@@ -34,7 +36,9 @@ public class GrnDtos {
             Boolean paid,
             LocalDate paymentDueDate,
             Integer paymentDueDays,
-            LocalDate chequeDate
+            String paymentMethod,
+            LocalDate chequeDate,
+            String chequeNumber
     ) {}
 
     public record RejectGrnRequest(
@@ -69,7 +73,9 @@ public class GrnDtos {
             Boolean paid,
             LocalDate paymentDueDate,
             Integer paymentDueDays,
+            String paymentMethod,
             LocalDate chequeDate,
+            String chequeNumber,
             List<GrnItemResponse> items
     ) {}
 }

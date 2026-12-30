@@ -12,6 +12,34 @@ const safeJson = async (res) => {
   }
 };
 
+const getLocalDateString = () => {
+  const date = new Date();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+};
+
+const dateToUtcTime = (dateString) => {
+  if (!dateString) return null;
+  const [year, month, day] = dateString.slice(0, 10).split("-").map(Number);
+  if (!year || !month || !day) return null;
+  return Date.UTC(year, month - 1, day);
+};
+
+const calculatePaymentDueDays = (dueDate, startDate) => {
+  const dueTime = dateToUtcTime(dueDate);
+  const startTime = dateToUtcTime(startDate);
+  if (dueTime === null || startTime === null) return "";
+  return Math.max(0, Math.round((dueTime - startTime) / 86400000));
+};
+
+const calculatePaymentDueDate = (startDate, dueDays) => {
+  const startTime = dateToUtcTime(startDate);
+  const days = Number(dueDays);
+  if (startTime === null || !Number.isInteger(days) || days < 0) return "";
+  return new Date(startTime + days * 86400000).toISOString().slice(0, 10);
+};
+
 const GRNManagement = () => {
   const [purchaseOrders, setPurchaseOrders] = useState([]);
   const [selectedPO, setSelectedPO] = useState(null);
@@ -19,11 +47,13 @@ const GRNManagement = () => {
   const [receivedDate, setReceivedDate] = useState("");
   const [grnItems, setGrnItems] = useState([]);
   const [createdGrnId, setCreatedGrnId] = useState(null);
+  const [createdGrnDate, setCreatedGrnDate] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("");
   const [isPaid, setIsPaid] = useState(false);
   const [paymentDueDate, setPaymentDueDate] = useState("");
   const [paymentDueDays, setPaymentDueDays] = useState("");
   const [chequeDate, setChequeDate] = useState("");
+  const [chequeNumber, setChequeNumber] = useState("");
   const [loadedGrn, setLoadedGrn] = useState(null); // For loading existing GRN
   const [approved, setApproved] = useState(false);
   const [approvedUser, setApprovedUser] = useState("");
@@ -67,6 +97,13 @@ const GRNManagement = () => {
     [token]
   );
   const API_BASE = process.env.REACT_APP_API_BASE || '';
+  const getPaymentTermsStartDate = () =>
+    loadedGrn?.createdAt?.slice(0, 10) || createdGrnDate || getLocalDateString();
+  const handlePaymentDueDateChange = (value) => {
+    setPaymentDueDate(value);
+    setPaymentDueDays(value ? String(calculatePaymentDueDays(value, getPaymentTermsStartDate())) : "");
+    setPaymentDueDate_Invoice(value);
+  };
 
   useEffect(() => {
     let abort = false;
@@ -133,13 +170,22 @@ const GRNManagement = () => {
       console.log("Loaded GRN:", data);
       setLoadedGrn(data);
       setCreatedGrnId(data.id);
+      const grnDate = data.createdAt?.slice(0, 10) || getLocalDateString();
+      setCreatedGrnDate(grnDate);
       setGrnNumber(data.grnCode);
       setApproved(data.status === "APPROVED");
       setApprovedUser(data.approvedUser || "");
       setIsPaid(!!data.paid);
+      setPaymentMethod(data.paymentMethod || "");
       setPaymentDueDate(data.paymentDueDate || "");
-      setPaymentDueDays(data.paymentDueDays ?? "");
+      setPaymentDueDays(data.paymentDueDate
+        ? String(calculatePaymentDueDays(data.paymentDueDate, grnDate))
+        : data.paymentDueDays ?? "");
+      setPaymentDueDate_Invoice(
+        data.paymentDueDate || calculatePaymentDueDate(grnDate, data.paymentDueDays)
+      );
       setChequeDate(data.chequeDate || "");
+      setChequeNumber(data.chequeNumber || "");
       
       // Set the items for display
       if (data.items && data.items.length > 0) {
@@ -299,7 +345,9 @@ const GRNManagement = () => {
         paid: isPaid,
         paymentDueDate: paymentDueDate || null,
         paymentDueDays: paymentDueDays || null,
+        paymentMethod,
         chequeDate: paymentMethod === "CHEQUE" ? chequeDate : null,
+        chequeNumber: paymentMethod === "CHEQUE" ? chequeNumber.trim() || null : null,
         items: grnItems.map((i) => ({
           productId: i.productId,
           receivedQuantity: Number(i.receivedQuantity),
@@ -314,6 +362,11 @@ const GRNManagement = () => {
       });
 
       setCreatedGrnId(data.id);
+      const grnDate = data.createdAt?.slice(0, 10) || getLocalDateString();
+      setCreatedGrnDate(grnDate);
+      setPaymentDueDate_Invoice(
+        paymentDueDate || calculatePaymentDueDate(grnDate, paymentDueDays)
+      );
       alert("GRN Created Successfully!");
       console.log("Created GRN:", data);
     } catch (err) {
@@ -352,7 +405,9 @@ const GRNManagement = () => {
         paid: isPaid,
         paymentDueDate: paymentDueDate || null,
         paymentDueDays: paymentDueDays === "" ? null : Number(paymentDueDays),
-        chequeDate: chequeDate || null,
+        paymentMethod: paymentMethod || null,
+        chequeDate: paymentMethod === "CHEQUE" ? chequeDate || null : null,
+        chequeNumber: paymentMethod === "CHEQUE" ? chequeNumber.trim() || null : null,
         items: grnItems.map((i) => ({
           productId: i.productId,
           receivedQuantity: Number(i.receivedQuantity),
@@ -525,6 +580,7 @@ const GRNManagement = () => {
   const clearLoadedGrn = () => {
     setLoadedGrn(null);
     setCreatedGrnId(null);
+    setCreatedGrnDate("");
     setGrnNumber("");
     setGrnItems([]);
     setApproved(false);
@@ -533,7 +589,9 @@ const GRNManagement = () => {
     setIsPaid(false);
     setPaymentDueDate("");
     setPaymentDueDays("");
+    setPaymentMethod("");
     setChequeDate("");
+    setChequeNumber("");
     setError("");
     setGrnSupplierId(null);
     setInvoiceNumber("");
@@ -689,12 +747,29 @@ const GRNManagement = () => {
             </label>
             <div>
               <label style={{ fontWeight: 500, marginRight: 8 }}>
+                Payment Method:
+              </label>
+              <select
+                value={paymentMethod}
+                onChange={e => setPaymentMethod(e.target.value)}
+                style={{ padding: 6 }}
+                disabled={isPaid}
+              >
+                <option value="">-- Select Payment Method --</option>
+                <option value="CASH">Cash</option>
+                <option value="BANK_TRANSFER">Bank Transfer</option>
+                <option value="CHEQUE">Cheque</option>
+                <option value="OTHER">Other</option>
+              </select>
+            </div>
+            <div>
+              <label style={{ fontWeight: 500, marginRight: 8 }}>
                 Payment Due Date:
               </label>
               <input
                 type="date"
                 value={paymentDueDate}
-                onChange={e => setPaymentDueDate(e.target.value)}
+                onChange={e => handlePaymentDueDateChange(e.target.value)}
                 style={{ padding: 6 }}
                 disabled={isPaid}
               />
@@ -709,21 +784,38 @@ const GRNManagement = () => {
                 onChange={e => setPaymentDueDays(e.target.value)}
                 style={{ padding: 6, width: 80 }}
                 min="0"
+                readOnly={!!paymentDueDate}
                 disabled={isPaid}
               />
             </div>
-            <div>
-              <label style={{ fontWeight: 500, marginRight: 8 }}>
-                Cheque Date:
-              </label>
-              <input
-                type="date"
-                value={chequeDate}
-                onChange={e => setChequeDate(e.target.value)}
-                style={{ padding: 6 }}
-                disabled={isPaid}
-              />
-            </div>
+            {paymentMethod === "CHEQUE" && (
+              <>
+                <div>
+                  <label style={{ fontWeight: 500, marginRight: 8 }}>
+                    Cheque Date:
+                  </label>
+                  <input
+                    type="date"
+                    value={chequeDate}
+                    onChange={e => setChequeDate(e.target.value)}
+                    style={{ padding: 6 }}
+                    disabled={isPaid}
+                  />
+                </div>
+                <div>
+                  <label style={{ fontWeight: 500, marginRight: 8 }}>
+                    Cheque Number:
+                  </label>
+                  <input
+                    type="text"
+                    value={chequeNumber}
+                    onChange={e => setChequeNumber(e.target.value)}
+                    style={{ padding: 6, width: 140 }}
+                    disabled={isPaid}
+                  />
+                </div>
+              </>
+            )}
           </div>
 
           <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 12 }}>
@@ -1012,7 +1104,7 @@ const GRNManagement = () => {
               <input
                 type="date"
                 value={paymentDueDate}
-                onChange={e => setPaymentDueDate(e.target.value)}
+                onChange={e => handlePaymentDueDateChange(e.target.value)}
                 style={{ padding: 6 }}
                 disabled={isPaid}
               />
@@ -1027,23 +1119,38 @@ const GRNManagement = () => {
                 onChange={e => setPaymentDueDays(e.target.value)}
                 style={{ padding: 6, width: 80 }}
                 min="0"
+                readOnly={!!paymentDueDate}
                 disabled={isPaid}
               />
             </div>
             {/* Cheque Date (only if payment method is Cheque) */}
             {paymentMethod === "CHEQUE" && (
-              <div>
-                <label style={{ fontWeight: 500, marginRight: 8 }}>
-                  Cheque Date:
-                </label>
-                <input
-                  type="date"
-                  value={chequeDate}
-                  onChange={e => setChequeDate(e.target.value)}
-                  style={{ padding: 6 }}
-                  disabled={isPaid}
-                />
-              </div>
+              <>
+                <div>
+                  <label style={{ fontWeight: 500, marginRight: 8 }}>
+                    Cheque Date:
+                  </label>
+                  <input
+                    type="date"
+                    value={chequeDate}
+                    onChange={e => setChequeDate(e.target.value)}
+                    style={{ padding: 6 }}
+                    disabled={isPaid}
+                  />
+                </div>
+                <div>
+                  <label style={{ fontWeight: 500, marginRight: 8 }}>
+                    Cheque Number:
+                  </label>
+                  <input
+                    type="text"
+                    value={chequeNumber}
+                    onChange={e => setChequeNumber(e.target.value)}
+                    style={{ padding: 6, width: 140 }}
+                    disabled={isPaid}
+                  />
+                </div>
+              </>
             )}
           </div>
 

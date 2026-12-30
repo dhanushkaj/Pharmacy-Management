@@ -162,11 +162,11 @@ const SupplierPayment = () => {
     const today = new Date().toISOString().split('T')[0]; // Get today's date in YYYY-MM-DD format
     setSelectedInvoiceForPayment(invoice);
     setIsRecordingPayment(true);
-    setPaymentAmount("");
+    setPaymentAmount(String(invoice.amountRemaining ?? invoice.invoiceAmount ?? ""));
     setPaymentDate(today); // Auto-set to today's date
-    setPaymentMethod("CASH");
-    setChequeDate("");
-    setChequeNumber("");
+    setPaymentMethod(invoice.paymentMethod || "CASH");
+    setChequeDate(invoice.chequeDate || "");
+    setChequeNumber(invoice.chequeNumber || "");
     setRemarks("");
     setError("");
     setSuccessMessage("");
@@ -314,11 +314,21 @@ const SupplierPayment = () => {
     return <span className={`badge ${statusClass[status] || "badge-secondary"}`}>{status}</span>;
   };
 
-  const printPaymentReceipt = (index) => {
-    // Use body class to trigger CSS print mode (same as Billing, Day End Report)
-    document.body.classList.add(`print-single-payment-mode-${index}`);
+  const printPaymentReceipt = (paymentId) => {
+    const receipt = document.getElementById(`supplier-payment-print-${paymentId}`);
+    if (!receipt) {
+      console.error(`Could not find receipt for supplier payment ${paymentId}`);
+      return;
+    }
+
+    document
+      .querySelectorAll(".supplier-payment-print-receipt.print-selected")
+      .forEach((element) => element.classList.remove("print-selected"));
+    receipt.classList.add("print-selected");
+    document.body.classList.add("print-single-payment-mode");
     window.onafterprint = () => {
-      document.body.classList.remove(`print-single-payment-mode-${index}`);
+      document.body.classList.remove("print-single-payment-mode");
+      receipt.classList.remove("print-selected");
       window.onafterprint = null;
     };
     window.print();
@@ -979,7 +989,7 @@ const SupplierPayment = () => {
                       <td style={{ padding: 12, textAlign: "center", fontSize: 14 }}>
                         <button
                           type="button"
-                          onClick={() => printPaymentReceipt(idx)}
+                          onClick={() => printPaymentReceipt(payment.id)}
                           style={{
                             fontSize: 12,
                             padding: '6px 12px',
@@ -1002,11 +1012,13 @@ const SupplierPayment = () => {
           )}
 
           {/* Print receipt divs for each payment (hidden by default, shown on print) */}
-          {paymentHistory.map((payment, idx) => (
+          {paymentHistory.map((payment) => (
             <div
               key={`payment-print-${payment.id}`}
-              id={`supplier-payment-print-${idx}`}
+              id={`supplier-payment-print-${payment.id}`}
+              className="supplier-payment-print-receipt"
               style={{
+                display: "none",
                 width: 280,
                 padding: '8px',
                 fontFamily: "'Courier New', monospace",

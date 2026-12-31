@@ -1,6 +1,7 @@
 // Simple wrapper around fetch that attaches cookies and base URL.
 
 const BASE = process.env.REACT_APP_API_BASE || ''; // e.g. http://localhost:8080 or '' if proxying
+export const apiUrl = (path) => `${BASE}${path}`;
 
 // Event for handling unauthorized responses (401)
 export const onUnauthorized = () => {
@@ -17,16 +18,17 @@ export const onUnauthorized = () => {
 };
 
 export async function api(path, { method = 'GET', body, token, headers } = {}) {
-  const res = await fetch(`${BASE}${path}`, {
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+  const res = await fetch(apiUrl(path), {
     method,
     credentials: 'include',  // IMPORTANT: Send cookies with every request (including HTTP-only token cookie)
     headers: {
-      'Content-Type': 'application/json',
+      ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
       // Token parameter is IGNORED - it's in HTTP-only cookie
       // Only send Authorization header if explicitly provided (not used for token cookie)
       ...(headers || {}),
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: isFormData ? body : body ? JSON.stringify(body) : undefined,
   });
 
   // Handle 401 Unauthorized - token expired or invalid

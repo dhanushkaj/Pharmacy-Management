@@ -40,13 +40,67 @@ export default function Billing() {
   const [storeSettings, setStoreSettings] = useState(null);
   const [isDirectPrintMode, setIsDirectPrintMode] = useState(false);
 
+  // Optional prescription capture and retry state
+  const [prescriptionImages, setPrescriptionImages] = useState([]);
+  const [prescriptionCustomerId, setPrescriptionCustomerId] = useState(null);
+  const [prescriptionCameraOpen, setPrescriptionCameraOpen] = useState(false);
+  const [prescriptionCameraError, setPrescriptionCameraError] = useState('');
+  const [prescriptionUploadError, setPrescriptionUploadError] = useState('');
+  const [pendingPrescriptionBilling, setPendingPrescriptionBilling] = useState(null);
+  const [isPrescriptionUploading, setIsPrescriptionUploading] = useState(false);
+
   // Track manual discount input
   const [isDiscountManual, setIsDiscountManual] = useState(false);
 
   // Refs for focus management
   const customerDiscountPercentRef = useRef(null);
+  const customerSearchRef = useRef(null);
   const productSearchRef = useRef(null);
   const productDropdownRef = useRef(null);
+  const prescriptionVideoRef = useRef(null);
+  const prescriptionStreamRef = useRef(null);
+  const prescriptionImagesRef = useRef([]);
+  const prescriptionCaptureRef = useRef(null);
+
+  useEffect(() => {
+    if (!prescriptionCameraOpen) return undefined;
+
+    let active = true;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setPrescriptionCameraError('Camera access is not available in this browser. You can select an image file instead.');
+      setPrescriptionCameraOpen(false);
+      return undefined;
+    }
+
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+      .then((stream) => {
+        if (!active) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        prescriptionStreamRef.current = stream;
+        if (prescriptionVideoRef.current) {
+          prescriptionVideoRef.current.srcObject = stream;
+        }
+      })
+      .catch((cameraError) => {
+        setPrescriptionCameraError(`Could not open the camera: ${cameraError.message || 'permission denied'}`);
+        setPrescriptionCameraOpen(false);
+      });
+
+    return () => {
+      active = false;
+      if (prescriptionStreamRef.current) {
+        prescriptionStreamRef.current.getTracks().forEach((track) => track.stop());
+        prescriptionStreamRef.current = null;
+      }
+    };
+  }, [prescriptionCameraOpen]);
+
+  useEffect(() => () => {
+    prescriptionImagesRef.current.forEach(({ previewUrl }) => URL.revokeObjectURL(previewUrl));
+    prescriptionStreamRef.current?.getTracks().forEach((track) => track.stop());
+  }, []);
 
   // Customer billing history (Ctrl+H)
   const [showCustomerHistory, setShowCustomerHistory] = useState(false);
@@ -78,6 +132,12 @@ export default function Billing() {
   // Sales Target Dashboard (Mini Widget)
   const [salesTargetData, setSalesTargetData] = useState(null);
   const [salesTargetLoading, setSalesTargetLoading] = useState(true);
+
+  useEffect(() => {
+    if (!selectedCustomer && !showNewCustomerModal && !showCustomerHistory && !showReturnModal && !showPaymentModal && !showBillPreview) {
+      customerSearchRef.current?.focus();
+    }
+  }, [selectedCustomer, showNewCustomerModal, showCustomerHistory, showReturnModal, showPaymentModal, showBillPreview]);
 
   // Mini Progress Bar Component for Sales Target
   const MiniProgressBar = ({ value, max, color }) => {
@@ -788,6 +848,10 @@ export default function Billing() {
 
   // Open Payment Modal (F key or button)
   const handleOpenPaymentModal = () => {
+    if (pendingPrescriptionBilling) {
+      alert(`Bill ${pendingPrescriptionBilling.billingNumber} is already saved. Retry or discard its prescription first.`);
+      return;
+    }
     // Validation
     if (!selectedCustomer || !selectedCustomer.customerId || selectedCustomer.customerId === '' || selectedCustomer.customerId === null || selectedCustomer.customerId === undefined || selectedCustomer.customerId === 0) {
       alert('Please select or add a customer!');
@@ -921,7 +985,162 @@ export default function Billing() {
     await submitBilling(true); // true = direct print mode
   };
 
+  const clearPrescriptionImages = () => {
+    prescriptionImagesRef.current.forEach(({ previewUrl }) => URL.revokeObjectURL(previewUrl));
+    prescriptionImagesRef.current = [];
+    setPrescriptionImages([]);
+    setPrescriptionCustomerId(null);
+  };
+
+  const addPrescriptionFiles = (files) => {
+    if (!selectedCustomer?.customerId) {
+      setPrescriptionCameraError('Select a customer before adding a prescription.');
+      return false;
+    }
+    if (pendingPrescriptionBilling) {
+      setPrescriptionCameraError('Retry or discard the pending prescription before adding another.');
+      return false;
+    }
+    if (prescriptionCustomerId && prescriptionCustomerId !== selectedCustomer.customerId) {
+      setPrescriptionCameraError('These images are linked to another selected customer. Remove them before changing the customer.');
+      return false;
+    }
+
+    const newFiles = Array.from(files || []);
+    const currentImages = prescriptionImagesRef.current;
+    if (currentImages.length + newFiles.length > 5) {
+      setPrescriptionCameraError('A bill can include up to 5 prescription images.');
+      return false;
+    }
+    const invalidFile = newFiles.find((file) => (
+      !['image/jpeg', 'image/png'].includes(file.type) || file.size > 10 * 1024 * 1024
+    ));
+    if (invalidFile) {
+      setPrescriptionCameraError('Choose JPEG or PNG images that are 10 MB or smaller.');
+      return false;
+    }
+
+    const additions = newFiles.map((file) => ({
+      file,
+      uploadId: window.crypto?.randomUUID
+        ? window.crypto.randomUUID()
+        : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (character) => {
+          const random = Math.floor(Math.random() * 16);
+          return (character === 'x' ? random : (random & 0x3) | 0x8).toString(16);
+        }),
+      previewUrl: URL.createObjectURL(file),
+    }));
+    const updatedImages = [...currentImages, ...additions];
+    prescriptionImagesRef.current = updatedImages;
+    setPrescriptionImages(updatedImages);
+    setPrescriptionCustomerId(selectedCustomer.customerId);
+    setPrescriptionCameraError('');
+    return true;
+  };
+
+  const removePrescriptionImage = (index) => {
+    const updatedImages = prescriptionImagesRef.current.filter((_, imageIndex) => imageIndex !== index);
+    const removedImage = prescriptionImagesRef.current[index];
+    if (removedImage) URL.revokeObjectURL(removedImage.previewUrl);
+    prescriptionImagesRef.current = updatedImages;
+    setPrescriptionImages(updatedImages);
+    if (updatedImages.length === 0) setPrescriptionCustomerId(null);
+    setPrescriptionCameraError('');
+  };
+
+  const capturePrescriptionImage = () => {
+    const video = prescriptionVideoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setPrescriptionCameraError('The camera is not ready yet.');
+      return;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      setPrescriptionCameraError('Could not prepare the image capture. Please try again.');
+      return;
+    }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        setPrescriptionCameraError('Could not capture the prescription image. Please try again.');
+        return;
+      }
+      const file = new File([blob], `prescription-${Date.now()}.jpg`, { type: 'image/jpeg' });
+      if (addPrescriptionFiles([file])) {
+        setPrescriptionCameraOpen(false);
+        window.requestAnimationFrame(() => productSearchRef.current?.focus());
+      }
+    }, 'image/jpeg', 0.9);
+  };
+  prescriptionCaptureRef.current = capturePrescriptionImage;
+
+  const savePrescriptionImages = async (billingId, images) => {
+    const formData = new FormData();
+    images.forEach(({ file, uploadId }) => {
+      formData.append('files', file);
+      formData.append('uploadIds', uploadId);
+    });
+    return api(`/api/billings/${billingId}/prescriptions`, {
+      method: 'POST',
+      body: formData,
+      token,
+    });
+  };
+
+  const handleRetryPrescriptionUpload = async () => {
+    if (!pendingPrescriptionBilling || prescriptionImagesRef.current.length === 0 || isPrescriptionUploading) return;
+    setIsPrescriptionUploading(true);
+    setPrescriptionUploadError('');
+    try {
+      const saved = await savePrescriptionImages(pendingPrescriptionBilling.billingId, prescriptionImagesRef.current);
+      clearPrescriptionImages();
+      setPendingPrescriptionBilling(null);
+      setCreatedBilling((current) => current
+        ? { ...current, prescriptionCount: saved.length }
+        : current);
+    } catch (uploadError) {
+      setPrescriptionUploadError(uploadError.message || 'Prescription upload failed. Retry without resubmitting the bill.');
+    } finally {
+      setIsPrescriptionUploading(false);
+    }
+  };
+
+  const discardPendingPrescription = () => {
+    if (!pendingPrescriptionBilling) {
+      clearPrescriptionImages();
+      setPrescriptionUploadError('');
+      setPrescriptionCameraError('');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Discard the prescription images for saved bill ${pendingPrescriptionBilling.billingNumber}? The bill will remain saved without them.`
+    );
+    if (!confirmed) return;
+    clearPrescriptionImages();
+    setPendingPrescriptionBilling(null);
+    setPrescriptionUploadError('');
+    setPrescriptionCameraError('');
+  };
+
   const submitBilling = async (directPrintMode = false) => {
+    if (pendingPrescriptionBilling) {
+      alert(`Bill ${pendingPrescriptionBilling.billingNumber} is already saved. Retry or discard its prescription before starting another bill.`);
+      return;
+    }
+    if (prescriptionImagesRef.current.length > 0
+      && prescriptionCustomerId !== selectedCustomer?.customerId) {
+      alert('The selected customer changed after the prescription was added. Remove the images and attach them to the correct customer.');
+      return;
+    }
+    if (prescriptionImagesRef.current.length > 0 && cartItems.every((item) => item.isReturn)) {
+      alert('Prescription images can only be attached to a bill that contains a sale.');
+      return;
+    }
+
     // Prevent duplicate submissions
     if (loading) {
       console.warn('Billing submission already in progress');
@@ -930,6 +1149,7 @@ export default function Billing() {
     
     setLoading(true);
     setError(null);
+    setPrescriptionCameraOpen(false);
     try {
       // Always send the sum of product + customer discount unless manually overridden
       const calculatedDiscount = Number((productDiscountTotal + customerDiscountTotal).toFixed(2));
@@ -1028,6 +1248,23 @@ export default function Billing() {
       }
 
       if (response) {
+        let attachedPrescriptionCount = 0;
+        if (prescriptionImagesRef.current.length > 0) {
+          const imagesToUpload = prescriptionImagesRef.current;
+          try {
+            const savedPrescriptions = await savePrescriptionImages(response.billingId, imagesToUpload);
+            attachedPrescriptionCount = savedPrescriptions.length;
+            clearPrescriptionImages();
+            setPrescriptionUploadError('');
+          } catch (uploadError) {
+            setPendingPrescriptionBilling({
+              billingId: response.billingId,
+              billingNumber: response.billingNumber,
+            });
+            setPrescriptionUploadError(uploadError.message || 'Upload failed. Retry attaching these images; do not submit the bill again.');
+          }
+        }
+
         // Deduplicate returnResults by billingItemId to prevent duplicate display
         const seenReturnIds = new Set();
         const deduplicatedReturnResults = returnResults.filter(rr => {
@@ -1081,6 +1318,7 @@ export default function Billing() {
           returnRefundTotal: calculatedReturnRefund,
           netPayable: Number(netPayable) || 0,
           returnCartItems: mappedReturnCartItems,
+          prescriptionCount: attachedPrescriptionCount,
         };
         setCreatedBilling(billingData);
         
@@ -1218,6 +1456,12 @@ export default function Billing() {
     setProductSearch('');
     setCreatedBilling(null);
     setIsPaymentReady(false);
+    setPrescriptionCameraOpen(false);
+    if (!pendingPrescriptionBilling) {
+      clearPrescriptionImages();
+      setPrescriptionUploadError('');
+      setPrescriptionCameraError('');
+    }
   };
 
   // --- Ctrl+H: Customer billing history ---
@@ -1358,15 +1602,40 @@ export default function Billing() {
         return;
       }
 
+      const activeElement = document.activeElement;
+      const isTyping = activeElement && (
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeElement.tagName) ||
+        activeElement.isContentEditable
+      );
+      const hasNoModifier = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+      const prescriptionShortcutsEnabled = !isTyping
+        && !showPaymentModal
+        && !showBillPreview
+        && !isDirectPrintMode
+        && !showCustomerHistory
+        && !showReturnModal
+        && !showNewCustomerModal
+        && !showPriceOptions
+        && !showQuickPriceModal
+        && !pendingPrescriptionBilling
+        && !loading;
+
+      if (hasNoModifier && prescriptionShortcutsEnabled && selectedCustomer?.customerId && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        setPrescriptionCameraError('');
+        setPrescriptionCameraOpen(true);
+        return;
+      }
+
+      if (hasNoModifier && prescriptionShortcutsEnabled && prescriptionCameraOpen && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        prescriptionCaptureRef.current?.();
+        return;
+      }
+
       // F key (not F1-F12): open payment modal
       if (e.key === 'f' || e.key === 'F') {
         // Don't trigger if user is typing in an input
-        const activeElement = document.activeElement;
-        const isTyping = activeElement && (
-          activeElement.tagName === 'INPUT' || 
-          activeElement.tagName === 'TEXTAREA' || 
-          activeElement.tagName === 'SELECT'
-        );
         if (!isTyping && !showPaymentModal && !showBillPreview && !showCustomerHistory && !showReturnModal) {
           e.preventDefault();
           handleOpenPaymentModal();
@@ -1482,7 +1751,7 @@ export default function Billing() {
     };
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [selectedCustomer, token, showCustomerHistory, showReturnModal, selectedHistoryBill, selectedHistoryItem, customerBills, historyBillIndex, historyItemIndex, showPaymentModal, showBillPreview, isPaymentReady, loading, cartItems, amountReceived, paymentMethod]);
+  }, [selectedCustomer, token, showCustomerHistory, showReturnModal, selectedHistoryBill, selectedHistoryItem, customerBills, historyBillIndex, historyItemIndex, showPaymentModal, showBillPreview, isDirectPrintMode, isPaymentReady, loading, cartItems, amountReceived, paymentMethod, showNewCustomerModal, showPriceOptions, showQuickPriceModal, pendingPrescriptionBilling, prescriptionCustomerId, prescriptionCameraOpen]);
 
   // Also, when cartItems change, update discountAmount if it was set by customer discount
 
@@ -1668,17 +1937,17 @@ export default function Billing() {
           {/* Proceed to Payment Button */}
           <button
             onClick={handleOpenPaymentModal}
-            disabled={loading || !selectedCustomer || cartItems.length === 0}
+            disabled={loading || !selectedCustomer || cartItems.length === 0 || Boolean(pendingPrescriptionBilling)}
             style={{
               width: '100%',
               padding: '16px 0',
               fontSize: 18,
               fontWeight: 'bold',
-              background: loading || !selectedCustomer || cartItems.length === 0 ? '#ccc' : '#4caf50',
+              background: loading || !selectedCustomer || cartItems.length === 0 || pendingPrescriptionBilling ? '#ccc' : '#4caf50',
               color: '#fff',
               border: 'none',
               borderRadius: 8,
-              cursor: loading || !selectedCustomer || cartItems.length === 0 ? 'not-allowed' : 'pointer',
+              cursor: loading || !selectedCustomer || cartItems.length === 0 || pendingPrescriptionBilling ? 'not-allowed' : 'pointer',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -1698,6 +1967,107 @@ export default function Billing() {
           </button>
           <div style={{ textAlign: 'center', marginTop: 8, fontSize: 12, color: '#888' }}>
             Press <strong>F</strong> key or click button to open payment window
+          </div>
+
+          <div className="no-print" style={{ marginTop: 16, padding: 12, border: '1px solid #bbdefb', borderRadius: 8, background: '#f5faff' }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>Prescription Images (Optional)</h3>
+            <div style={{ fontSize: 12, color: '#555', marginBottom: 8 }}>
+              Shortcuts: <strong>O</strong> opens the camera · <strong>C</strong> captures when it is open. Shortcuts pause while you type.
+            </div>
+            {pendingPrescriptionBilling ? (
+              <div>
+                <div style={{ color: '#b71c1c', marginBottom: 8 }}>
+                  Bill {pendingPrescriptionBilling.billingNumber} is saved, but its prescription could not be uploaded. Do not submit the bill again.
+                </div>
+                {prescriptionUploadError && <div role="alert" style={{ color: '#b71c1c', marginBottom: 8 }}>{prescriptionUploadError}</div>}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button type="button" onClick={handleRetryPrescriptionUpload} disabled={isPrescriptionUploading}>
+                    {isPrescriptionUploading ? 'Uploading…' : 'Retry Upload'}
+                  </button>
+                  <button type="button" onClick={discardPendingPrescription} disabled={isPrescriptionUploading}>
+                    Discard Images
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrescriptionCameraError('');
+                      setPrescriptionCameraOpen(true);
+                    }}
+                    disabled={!selectedCustomer || loading}
+                  >
+                    Open Camera
+                  </button>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', padding: '6px 10px', border: '1px solid #999', borderRadius: 4, cursor: selectedCustomer ? 'pointer' : 'not-allowed', opacity: selectedCustomer ? 1 : 0.6 }}>
+                    Choose Image(s)
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png"
+                      multiple
+                      disabled={!selectedCustomer || loading}
+                      style={{ display: 'none' }}
+                      onChange={(event) => {
+                        addPrescriptionFiles(event.target.files);
+                        event.target.value = '';
+                      }}
+                    />
+                  </label>
+                  {!selectedCustomer && <span style={{ alignSelf: 'center', fontSize: 12, color: '#666' }}>Select a customer first.</span>}
+                </div>
+                {prescriptionCameraOpen && (
+                  <div style={{ marginBottom: 10 }}>
+                    <video
+                      ref={prescriptionVideoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      style={{ width: '100%', maxHeight: 260, background: '#111', borderRadius: 4 }}
+                    />
+                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                      <button type="button" onClick={capturePrescriptionImage}>Capture Image</button>
+                      <button type="button" onClick={() => setPrescriptionCameraOpen(false)}>Close Camera</button>
+                    </div>
+                  </div>
+                )}
+                {prescriptionCameraError && <div role="alert" style={{ color: '#b71c1c', margin: '6px 0' }}>{prescriptionCameraError}</div>}
+                {prescriptionImages.length > 0 && (
+                  <div>
+                    <div style={{ fontSize: 12, marginBottom: 8 }}>
+                      {prescriptionImages.length} image(s) ready; they will be saved with the bill after payment confirmation.
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      {prescriptionImages.map((image, index) => (
+                        <div key={image.previewUrl} style={{ position: 'relative', width: 110 }}>
+                          <img
+                            src={image.previewUrl}
+                            alt={`Prescription preview ${index + 1}`}
+                            style={{ width: 110, height: 110, objectFit: 'cover', border: '1px solid #ccc', borderRadius: 4 }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removePrescriptionImage(index)}
+                            aria-label={`Remove prescription image ${index + 1}`}
+                            style={{ display: 'block', width: '100%', marginTop: 4 }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <button type="button" onClick={discardPendingPrescription} style={{ marginTop: 8 }}>
+                      Remove All Images
+                    </button>
+                  </div>
+                )}
+                <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>
+                  Camera access requires browser permission. JPEG/PNG only; maximum 5 images per bill and 10 MB per image.
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -1784,6 +2154,7 @@ export default function Billing() {
             {!selectedCustomer ? (
               <>
                 <input
+                  ref={customerSearchRef}
                   type="text"
                   placeholder="Search customer... (↑↓ Enter)"
                   value={customerSearch}
@@ -2732,6 +3103,26 @@ export default function Billing() {
               </div>
             </div>
 
+            {pendingPrescriptionBilling && (
+              <div className="no-print" role="alert" style={{ padding: 12, color: '#b71c1c', background: '#ffebee', borderTop: '1px solid #ffcdd2' }}>
+                <div style={{ marginBottom: 8 }}>
+                  Bill {pendingPrescriptionBilling.billingNumber} was saved, but its prescription upload failed. Do not submit the bill again.
+                </div>
+                {prescriptionUploadError && <div style={{ marginBottom: 8 }}>{prescriptionUploadError}</div>}
+                <button type="button" onClick={handleRetryPrescriptionUpload} disabled={isPrescriptionUploading}>
+                  {isPrescriptionUploading ? 'Uploading…' : 'Retry Prescription Upload'}
+                </button>
+                <button type="button" onClick={discardPendingPrescription} disabled={isPrescriptionUploading} style={{ marginLeft: 8 }}>
+                  Discard Images
+                </button>
+              </div>
+            )}
+            {createdBilling.prescriptionCount > 0 && (
+              <div className="no-print" role="status" style={{ padding: 10, color: '#1b5e20', background: '#e8f5e9', borderTop: '1px solid #c8e6c9' }}>
+                {createdBilling.prescriptionCount} prescription image(s) saved with this bill.
+              </div>
+            )}
+
             {/* Action Buttons */}
             <div
               className="no-print"
@@ -2791,6 +3182,11 @@ export default function Billing() {
                           token,
                         });
                         alert('Billing deleted successfully.');
+                        if (pendingPrescriptionBilling?.billingId === createdBilling.billingId) {
+                          clearPrescriptionImages();
+                          setPendingPrescriptionBilling(null);
+                          setPrescriptionUploadError('');
+                        }
                         setShowBillPreview(false);
                         setCreatedBilling(null);
                         resetForm();

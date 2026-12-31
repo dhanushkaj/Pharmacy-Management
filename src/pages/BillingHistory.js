@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { AuthContext } from '../components/AuthContext';
-import { api } from '../utill/api';
+import { api, apiUrl } from '../utill/api';
 
 export default function BillingHistory() {
   const { token, hasRole } = useContext(AuthContext);
@@ -20,6 +20,11 @@ export default function BillingHistory() {
   const [showBillModal, setShowBillModal] = useState(false);
   const [selectedBilling, setSelectedBilling] = useState(null);
   const [storeSettings, setStoreSettings] = useState(null);
+  const [showPrescriptionModal, setShowPrescriptionModal] = useState(false);
+  const [selectedPrescriptionBilling, setSelectedPrescriptionBilling] = useState(null);
+  const [prescriptions, setPrescriptions] = useState([]);
+  const [prescriptionLoading, setPrescriptionLoading] = useState(false);
+  const [prescriptionError, setPrescriptionError] = useState('');
 
   // Load store settings
   useEffect(() => {
@@ -136,6 +141,22 @@ export default function BillingHistory() {
       // Fallback to the billing from list if fetch fails
       setSelectedBilling({ ...billing, isReprint: true });
       setShowBillModal(true);
+    }
+  };
+
+  const handleViewPrescriptions = async (billing) => {
+    setSelectedPrescriptionBilling(billing);
+    setPrescriptions([]);
+    setPrescriptionError('');
+    setShowPrescriptionModal(true);
+    setPrescriptionLoading(true);
+    try {
+      const data = await api(`/api/billings/${billing.billingId}/prescriptions`, { token });
+      setPrescriptions(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setPrescriptionError(err.message || 'Failed to load prescription images.');
+    } finally {
+      setPrescriptionLoading(false);
     }
   };
 
@@ -361,6 +382,20 @@ export default function BillingHistory() {
                     {billing.isPrinted ? '✅' : '❌'}
                   </td>
                   <td style={{ padding: 10, border: '1px solid #ddd', textAlign: 'center' }}>
+                    <button
+                      onClick={() => handleViewPrescriptions(billing)}
+                      style={{
+                        padding: '6px 10px',
+                        background: '#00897b',
+                        color: '#fff',
+                        border: 'none',
+                        borderRadius: 4,
+                        cursor: 'pointer',
+                        marginRight: 4,
+                      }}
+                    >
+                      Prescription
+                    </button>
                     <button
                       onClick={() => handleViewBill(billing)}
                       style={{
@@ -710,6 +745,64 @@ export default function BillingHistory() {
                 <div style={{ textAlign: 'center', fontSize: '12px', marginTop: 0, fontWeight: 'bold' }}>Need Advice? Contact Us: {storeSettings?.phone || 'N/A'}</div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {showPrescriptionModal && selectedPrescriptionBilling && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Prescription images"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.6)',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 16,
+            zIndex: 1100,
+          }}
+          onClick={() => setShowPrescriptionModal(false)}
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            style={{
+              background: '#fff',
+              borderRadius: 8,
+              width: 'min(900px, 100%)',
+              maxHeight: '90vh',
+              overflow: 'auto',
+              padding: 20,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <h3 style={{ margin: 0 }}>Prescription — {selectedPrescriptionBilling.billingNumber}</h3>
+              <button type="button" onClick={() => setShowPrescriptionModal(false)}>Close</button>
+            </div>
+            {prescriptionLoading && <div>Loading prescription images…</div>}
+            {prescriptionError && <div role="alert" style={{ color: '#b71c1c' }}>{prescriptionError}</div>}
+            {!prescriptionLoading && !prescriptionError && prescriptions.length === 0 && (
+              <div style={{ color: '#666' }}>No prescription image is attached to this bill.</div>
+            )}
+            {!prescriptionLoading && prescriptions.length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}>
+                {prescriptions.map((prescription) => (
+                  <figure key={prescription.prescriptionId} style={{ margin: 0 }}>
+                    <img
+                      src={apiUrl(`/api/billings/${selectedPrescriptionBilling.billingId}/prescriptions/${prescription.prescriptionId}/content`)}
+                      crossOrigin="use-credentials"
+                      alt={prescription.originalFileName}
+                      style={{ width: '100%', maxHeight: '65vh', objectFit: 'contain', border: '1px solid #ddd', borderRadius: 4 }}
+                    />
+                    <figcaption style={{ marginTop: 6, overflowWrap: 'anywhere' }}>
+                      {prescription.originalFileName}
+                    </figcaption>
+                  </figure>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

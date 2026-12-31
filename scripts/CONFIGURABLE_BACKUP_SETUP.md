@@ -26,6 +26,8 @@ Open `backup_config.json` and set your backup interval:
 
 Update database credentials if needed in the same file.
 
+The same configuration has an optional `prescriptions` section. When the prescription feature is deployed, set its storage directory to the directory used by the backend. The scheduled job archives non-empty prescription storage separately and uploads it under `PharmacyBackups/Prescriptions`; image archives have independent local and Drive retention settings.
+
 ### Step 2: Configure rclone for Google Drive
 
 If you haven't set up rclone yet:

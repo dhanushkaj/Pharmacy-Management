@@ -131,6 +131,20 @@ Look for "PharmacyDatabaseBackup" in the task list.
 | Google Drive retention | Last 30 backups |
 | Backup format | Compressed SQL (.sql.gz) |
 
+## Prescription image backups
+
+The scheduled backup also creates a timestamped ZIP archive from the configured prescription storage directory and uploads it to the `Prescriptions` subfolder under `PharmacyBackups`.
+
+Configure these values in `backup_config.json`:
+
+- `prescriptions.enabled`: enable or disable prescription archives.
+- `prescriptions.windows_directory`: directory used by the backend on Windows. The default is `%ProgramData%\PharmacyManagement\Prescriptions`.
+- `prescriptions.keep_local_archives` and `prescriptions.keep_gdrive_archives`: retention counts for the local and Drive archives.
+
+The archive is skipped when the configured directory is missing or empty, so the existing database backup continues to work before prescription storage is deployed. The Windows backend should use the same configured directory. Prescription archive or upload errors are logged and cause the scheduled task to report failure.
+
+Archives are full snapshots at each scheduled run. Prescription images should be stored in a space-efficient format such as JPEG; ZIP may not reduce already-compressed images much.
+
 ---
 
 ## Troubleshooting

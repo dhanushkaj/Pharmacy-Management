@@ -141,7 +141,8 @@ $PRESCRIPTION_ARCHIVE_PATH = $null
 $PRESCRIPTION_BACKUP_FAILED = $false
 if ($PRESCRIPTION_BACKUP_ENABLED) {
     if (-not (Test-Path -LiteralPath $PRESCRIPTION_STORAGE_DIR -PathType Container)) {
-        Write-Log "Prescription backup skipped: storage directory is not present at the configured path."
+        Write-Log "ERROR: Prescription storage directory is missing at the configured path: $PRESCRIPTION_STORAGE_DIR"
+        $PRESCRIPTION_BACKUP_FAILED = $true
     } else {
         try {
             $prescriptionFiles = @(Get-ChildItem -LiteralPath $PRESCRIPTION_STORAGE_DIR -File -Recurse -Force -ErrorAction Stop)
@@ -252,10 +253,13 @@ if ($PRESCRIPTION_ARCHIVE_PATH) {
 
 # Clean up old Google Drive backups (keep last N)
 Write-Log "Cleaning up old Google Drive backups..."
-$gdriveFiles = & rclone ls "${GDRIVE_REMOTE}:${GDRIVE_FOLDER}/" 2>&1 | ForEach-Object { ($_ -split '\s+', 2)[1] } | Sort-Object -Descending
-if ($gdriveFiles.Count -gt $KEEP_GDRIVE_BACKUPS) {
+$gdriveFiles = @(& rclone lsf "${GDRIVE_REMOTE}:${GDRIVE_FOLDER}/" --files-only 2>$null |
+    Where-Object { $_ -match '^pharmacy_backup_\d{8}_\d{6}\.sql\.gz$' } |
+    Sort-Object -Descending)
+$gdriveListingExitCode = $LASTEXITCODE
+if ($gdriveListingExitCode -eq 0 -and $gdriveFiles.Count -gt $KEEP_GDRIVE_BACKUPS) {
     $gdriveFiles | Select-Object -Skip $KEEP_GDRIVE_BACKUPS | ForEach-Object {
-        & rclone delete "${GDRIVE_REMOTE}:${GDRIVE_FOLDER}/$_"
+        & rclone deletefile "${GDRIVE_REMOTE}:${GDRIVE_FOLDER}/$_"
         Write-Log "Deleted old backup from Google Drive: $_"
     }
 }

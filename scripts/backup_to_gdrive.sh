@@ -111,7 +111,8 @@ PRESCRIPTION_ARCHIVE_PATH=""
 PRESCRIPTION_BACKUP_FAILED=0
 if [ "$PRESCRIPTION_BACKUP_ENABLED" = "true" ]; then
     if [ ! -d "$PRESCRIPTION_STORAGE_DIR" ]; then
-        log "Prescription backup skipped: configured storage directory is not present."
+        log "ERROR: Prescription storage directory is missing at the configured path: $PRESCRIPTION_STORAGE_DIR"
+        PRESCRIPTION_BACKUP_FAILED=1
     elif find "$PRESCRIPTION_STORAGE_DIR" -type f -print -quit | grep -q .; then
         PRESCRIPTION_ARCHIVE_FILE="prescriptions_backup_${TIMESTAMP}.tar.gz"
         PRESCRIPTION_ARCHIVE_PATH="$BACKUP_DIR/$PRESCRIPTION_ARCHIVE_FILE"
@@ -200,9 +201,12 @@ fi
 
 # Clean up old Google Drive backups (keep last N)
 log "Cleaning up old Google Drive backups..."
-OLD_GDRIVE_FILES=$(rclone ls "${GDRIVE_REMOTE}:${GDRIVE_FOLDER}/" 2>/dev/null | awk '{print $2}' | sort -r | tail -n +$((KEEP_GDRIVE_BACKUPS + 1)))
+OLD_GDRIVE_FILES=$(rclone lsf "${GDRIVE_REMOTE}:${GDRIVE_FOLDER}/" --files-only 2>/dev/null \
+    | grep -E '^pharmacy_backup_[0-9]{8}_[0-9]{6}\.sql\.gz$' \
+    | sort -r \
+    | tail -n +$((KEEP_GDRIVE_BACKUPS + 1)))
 for file in $OLD_GDRIVE_FILES; do
-    rclone delete "${GDRIVE_REMOTE}:${GDRIVE_FOLDER}/${file}"
+    rclone deletefile "${GDRIVE_REMOTE}:${GDRIVE_FOLDER}/${file}"
     log "Deleted old backup from Google Drive: $file"
 done
 

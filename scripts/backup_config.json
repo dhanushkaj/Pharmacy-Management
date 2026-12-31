@@ -16,6 +16,14 @@
     "remote_name": "gdrive",
     "folder": "PharmacyBackups"
   },
+  "prescriptions": {
+    "enabled": true,
+    "windows_directory": "%ProgramData%\\PharmacyManagement\\Prescriptions",
+    "macos_directory": "",
+    "gdrive_subfolder": "Prescriptions",
+    "keep_local_archives": 5,
+    "keep_gdrive_archives": 30
+  },
   "local_storage": {
     "backup_directory": "%USERPROFILE%\\pharmacy_backups",
     "keep_local_backups": 5

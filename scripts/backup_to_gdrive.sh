@@ -23,6 +23,11 @@ if command -v jq &> /dev/null; then
     GDRIVE_FOLDER=$(jq -r '(.gdrive.folder // "PharmacyBackups")' "$CONFIG_FILE")
     KEEP_LOCAL_BACKUPS=$(jq -r '(.retention.local_backups // .local_storage.keep_local_backups // .retention.keep_local_backups // 5)' "$CONFIG_FILE")
     KEEP_GDRIVE_BACKUPS=$(jq -r '(.retention.gdrive_backups // .retention.keep_gdrive_backups // 30)' "$CONFIG_FILE")
+    PRESCRIPTION_BACKUP_ENABLED=$(jq -r '.prescriptions.enabled // true' "$CONFIG_FILE")
+    PRESCRIPTION_STORAGE_DIR=$(jq -r '.prescriptions.macos_directory // empty' "$CONFIG_FILE")
+    PRESCRIPTION_GDRIVE_SUBFOLDER=$(jq -r '.prescriptions.gdrive_subfolder // "Prescriptions"' "$CONFIG_FILE")
+    KEEP_LOCAL_PRESCRIPTION_ARCHIVES=$(jq -r '.prescriptions.keep_local_archives // 5' "$CONFIG_FILE")
+    KEEP_GDRIVE_PRESCRIPTION_ARCHIVES=$(jq -r '.prescriptions.keep_gdrive_archives // 30' "$CONFIG_FILE")
 else
     # Fallback: hardcoded defaults if jq not available
     DB_NAME="pharmacy"
@@ -34,7 +39,17 @@ else
     GDRIVE_FOLDER="PharmacyBackups"
     KEEP_LOCAL_BACKUPS=5
     KEEP_GDRIVE_BACKUPS=30
+    PRESCRIPTION_BACKUP_ENABLED=true
+    PRESCRIPTION_STORAGE_DIR=""
+    PRESCRIPTION_GDRIVE_SUBFOLDER="Prescriptions"
+    KEEP_LOCAL_PRESCRIPTION_ARCHIVES=5
+    KEEP_GDRIVE_PRESCRIPTION_ARCHIVES=30
 fi
+
+if [ -z "$PRESCRIPTION_STORAGE_DIR" ]; then
+    PRESCRIPTION_STORAGE_DIR="$HOME/Library/Application Support/PharmacyManagement/Prescriptions"
+fi
+PRESCRIPTION_GDRIVE_FOLDER="$GDRIVE_FOLDER/$PRESCRIPTION_GDRIVE_SUBFOLDER"
 
 # Local backup directory
 BACKUP_DIR="$HOME/pharmacy_backups"
@@ -92,11 +107,37 @@ fi
 BACKUP_SIZE=$(ls -lh "$COMPRESSED_PATH" | awk '{print $5}')
 log "Backup created: $COMPRESSED_FILE (Size: $BACKUP_SIZE)"
 
+PRESCRIPTION_ARCHIVE_PATH=""
+PRESCRIPTION_BACKUP_FAILED=0
+if [ "$PRESCRIPTION_BACKUP_ENABLED" = "true" ]; then
+    if [ ! -d "$PRESCRIPTION_STORAGE_DIR" ]; then
+        log "Prescription backup skipped: configured storage directory is not present."
+    elif find "$PRESCRIPTION_STORAGE_DIR" -type f -print -quit | grep -q .; then
+        PRESCRIPTION_ARCHIVE_FILE="prescriptions_backup_${TIMESTAMP}.tar.gz"
+        PRESCRIPTION_ARCHIVE_PATH="$BACKUP_DIR/$PRESCRIPTION_ARCHIVE_FILE"
+        if tar -czf "$PRESCRIPTION_ARCHIVE_PATH" -C "$PRESCRIPTION_STORAGE_DIR" .; then
+            log "Prescription archive created: $PRESCRIPTION_ARCHIVE_FILE"
+        else
+            log "ERROR: Prescription archive creation failed."
+            rm -f "$PRESCRIPTION_ARCHIVE_PATH"
+            PRESCRIPTION_ARCHIVE_PATH=""
+            PRESCRIPTION_BACKUP_FAILED=1
+        fi
+    else
+        log "Prescription backup skipped: storage directory contains no files."
+    fi
+fi
+
 # Check if rclone is installed
 if ! command -v rclone &> /dev/null; then
     log "WARNING: rclone is not installed. Skipping Google Drive upload."
     log "Install rclone with: brew install rclone"
     log "Then configure with: rclone config"
+    if [ -n "$PRESCRIPTION_ARCHIVE_PATH" ] || [ "$PRESCRIPTION_BACKUP_FAILED" -ne 0 ]; then
+        log "ERROR: Prescription archive could not be uploaded because rclone is unavailable."
+        unset PGPASSWORD
+        exit 1
+    fi
     exit 0
 fi
 
@@ -105,6 +146,11 @@ if ! rclone listremotes | grep -q "^${GDRIVE_REMOTE}:"; then
     log "WARNING: rclone remote '$GDRIVE_REMOTE' is not configured."
     log "Run 'rclone config' to set up Google Drive."
     log "Backup saved locally at: $COMPRESSED_PATH"
+    if [ -n "$PRESCRIPTION_ARCHIVE_PATH" ] || [ "$PRESCRIPTION_BACKUP_FAILED" -ne 0 ]; then
+        log "ERROR: Prescription archive could not be uploaded because the Google Drive remote is unavailable."
+        unset PGPASSWORD
+        exit 1
+    fi
     exit 0
 fi
 
@@ -118,10 +164,39 @@ else
     log "WARNING: Google Drive upload failed. Backup saved locally."
 fi
 
+if [ -n "$PRESCRIPTION_ARCHIVE_PATH" ]; then
+    PRESCRIPTION_GDRIVE_PATH="${GDRIVE_REMOTE}:${GDRIVE_FOLDER}/${PRESCRIPTION_GDRIVE_SUBFOLDER}/"
+    log "Uploading prescription archive to Google Drive..."
+    if rclone copy "$PRESCRIPTION_ARCHIVE_PATH" "$PRESCRIPTION_GDRIVE_PATH" --progress; then
+        log "Prescription archive uploaded to Google Drive: ${PRESCRIPTION_GDRIVE_FOLDER}/${PRESCRIPTION_ARCHIVE_FILE}"
+    else
+        log "ERROR: Prescription archive upload failed. Local archive retained."
+        PRESCRIPTION_BACKUP_FAILED=1
+    fi
+fi
+
 # Clean up old local backups (keep last N)
 log "Cleaning up old local backups..."
 cd "$BACKUP_DIR"
 ls -t pharmacy_backup_*.sql.gz 2>/dev/null | tail -n +$((KEEP_LOCAL_BACKUPS + 1)) | xargs -r rm -f
+
+if [ -n "$PRESCRIPTION_ARCHIVE_PATH" ]; then
+    ls -t prescriptions_backup_*.tar.gz 2>/dev/null | tail -n +$((KEEP_LOCAL_PRESCRIPTION_ARCHIVES + 1)) | while IFS= read -r file; do
+        [ -n "$file" ] && rm -f "$file"
+    done
+fi
+
+# Clean up old Drive prescription archives only after the new archive uploaded successfully.
+if [ -n "$PRESCRIPTION_ARCHIVE_PATH" ] && [ "$PRESCRIPTION_BACKUP_FAILED" -eq 0 ]; then
+    PRESCRIPTION_GDRIVE_PATH="${GDRIVE_REMOTE}:${GDRIVE_FOLDER}/${PRESCRIPTION_GDRIVE_SUBFOLDER}/"
+    OLD_PRESCRIPTION_ARCHIVES=$(rclone lsf "$PRESCRIPTION_GDRIVE_PATH" --files-only 2>/dev/null | grep -E '^prescriptions_backup_[0-9]{8}_[0-9]{6}\.tar\.gz$' | sort -r | tail -n +$((KEEP_GDRIVE_PRESCRIPTION_ARCHIVES + 1)))
+    while IFS= read -r file; do
+        if [ -n "$file" ]; then
+            rclone deletefile "${PRESCRIPTION_GDRIVE_PATH}${file}"
+            log "Deleted old Google Drive prescription archive: $file"
+        fi
+    done <<< "$OLD_PRESCRIPTION_ARCHIVES"
+fi
 
 # Clean up old Google Drive backups (keep last N)
 log "Cleaning up old Google Drive backups..."
@@ -136,5 +211,10 @@ log "=========================================="
 
 # Unset password
 unset PGPASSWORD
+
+if [ "$PRESCRIPTION_BACKUP_FAILED" -ne 0 ]; then
+    log "Backup task finished with a prescription backup error."
+    exit 1
+fi
 
 exit 0

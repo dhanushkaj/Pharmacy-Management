@@ -24,6 +24,22 @@ $DB_PORT = $Config.database.port
 $GDRIVE_REMOTE = if ($Config.gdrive.remote) { $Config.gdrive.remote } elseif ($Config.gdrive.remote_name) { $Config.gdrive.remote_name } else { "gdrive" }
 $GDRIVE_FOLDER = if ($Config.gdrive.folder) { $Config.gdrive.folder } else { "PharmacyBackups" }
 
+# Prescription storage and archive settings
+$PrescriptionSettings = $Config.prescriptions
+$PRESCRIPTION_BACKUP_ENABLED = $true
+if ($null -ne $PrescriptionSettings.enabled) {
+    $PRESCRIPTION_BACKUP_ENABLED = [bool]$PrescriptionSettings.enabled
+}
+$PRESCRIPTION_STORAGE_DIR = $PrescriptionSettings.windows_directory
+if (-not $PRESCRIPTION_STORAGE_DIR) {
+    $PRESCRIPTION_STORAGE_DIR = "%ProgramData%\PharmacyManagement\Prescriptions"
+}
+$PRESCRIPTION_STORAGE_DIR = [Environment]::ExpandEnvironmentVariables($PRESCRIPTION_STORAGE_DIR)
+$PRESCRIPTION_GDRIVE_SUBFOLDER = if ($PrescriptionSettings.gdrive_subfolder) { $PrescriptionSettings.gdrive_subfolder } else { "Prescriptions" }
+$PRESCRIPTION_GDRIVE_FOLDER = "$GDRIVE_FOLDER/$PRESCRIPTION_GDRIVE_SUBFOLDER"
+$KEEP_LOCAL_PRESCRIPTION_ARCHIVES = if ($PrescriptionSettings.keep_local_archives -ne $null) { $PrescriptionSettings.keep_local_archives } else { 5 }
+$KEEP_GDRIVE_PRESCRIPTION_ARCHIVES = if ($PrescriptionSettings.keep_gdrive_archives -ne $null) { $PrescriptionSettings.keep_gdrive_archives } else { 30 }
+
 # Local backup directory
 $BACKUP_DIR = "$env:USERPROFILE\pharmacy_backups"
 $LOG_FILE = "$BACKUP_DIR\backup.log"
@@ -121,12 +137,46 @@ $backupSize = (Get-Item $COMPRESSED_PATH).Length / 1MB
 $backupSizeFormatted = "{0:N2} MB" -f $backupSize
 Write-Log "Backup created: $COMPRESSED_FILE (Size: $backupSizeFormatted)"
 
+$PRESCRIPTION_ARCHIVE_PATH = $null
+$PRESCRIPTION_BACKUP_FAILED = $false
+if ($PRESCRIPTION_BACKUP_ENABLED) {
+    if (-not (Test-Path -LiteralPath $PRESCRIPTION_STORAGE_DIR -PathType Container)) {
+        Write-Log "Prescription backup skipped: storage directory is not present at the configured path."
+    } else {
+        try {
+            $prescriptionFiles = @(Get-ChildItem -LiteralPath $PRESCRIPTION_STORAGE_DIR -File -Recurse -Force -ErrorAction Stop)
+            if ($prescriptionFiles.Count -eq 0) {
+                Write-Log "Prescription backup skipped: storage directory contains no files."
+            } else {
+                $PRESCRIPTION_ARCHIVE_FILE = "prescriptions_backup_$TIMESTAMP.zip"
+                $PRESCRIPTION_ARCHIVE_PATH = Join-Path $BACKUP_DIR $PRESCRIPTION_ARCHIVE_FILE
+                Compress-Archive `
+                    -Path (Join-Path $PRESCRIPTION_STORAGE_DIR '*') `
+                    -DestinationPath $PRESCRIPTION_ARCHIVE_PATH `
+                    -CompressionLevel Optimal `
+                    -Force `
+                    -ErrorAction Stop
+                Write-Log "Prescription archive created: $PRESCRIPTION_ARCHIVE_FILE"
+            }
+        } catch {
+            Write-Log "ERROR: Could not create prescription archive: $_"
+            $PRESCRIPTION_BACKUP_FAILED = $true
+            $PRESCRIPTION_ARCHIVE_PATH = $null
+        }
+    }
+}
+
 # Check if rclone is installed
 $rclonePath = (Get-Command rclone -ErrorAction SilentlyContinue).Path
 if (-not $rclonePath) {
     Write-Log "WARNING: rclone is not installed. Skipping Google Drive upload."
     Write-Log "Download rclone from: https://rclone.org/downloads/"
     Write-Log "Backup saved locally at: $COMPRESSED_PATH"
+    if ($PRESCRIPTION_ARCHIVE_PATH -or $PRESCRIPTION_BACKUP_FAILED) {
+        Write-Log "ERROR: Prescription archive could not be uploaded because rclone is unavailable."
+        $env:PGPASSWORD = ""
+        exit 1
+    }
     exit 0
 }
 
@@ -136,6 +186,11 @@ if ($remotes -notmatch "^${GDRIVE_REMOTE}:") {
     Write-Log "WARNING: rclone remote '$GDRIVE_REMOTE' is not configured."
     Write-Log "Run 'rclone config' to set up Google Drive."
     Write-Log "Backup saved locally at: $COMPRESSED_PATH"
+    if ($PRESCRIPTION_ARCHIVE_PATH -or $PRESCRIPTION_BACKUP_FAILED) {
+        Write-Log "ERROR: Prescription archive could not be uploaded because the Google Drive remote is unavailable."
+        $env:PGPASSWORD = ""
+        exit 1
+    }
     exit 0
 }
 
@@ -150,6 +205,19 @@ if ($LASTEXITCODE -eq 0) {
     Write-Log "Error: $uploadResult"
 }
 
+if ($PRESCRIPTION_ARCHIVE_PATH) {
+    $PRESCRIPTION_GDRIVE_PATH = "${GDRIVE_REMOTE}:${GDRIVE_FOLDER}/${PRESCRIPTION_GDRIVE_SUBFOLDER}/"
+    Write-Log "Uploading prescription archive to Google Drive..."
+    $prescriptionUploadResult = & rclone copy $PRESCRIPTION_ARCHIVE_PATH $PRESCRIPTION_GDRIVE_PATH --progress 2>&1
+    if ($LASTEXITCODE -eq 0) {
+        Write-Log "Prescription archive uploaded to Google Drive: ${PRESCRIPTION_GDRIVE_FOLDER}/${PRESCRIPTION_ARCHIVE_FILE}"
+    } else {
+        Write-Log "ERROR: Prescription archive upload failed."
+        Write-Log "Error: $prescriptionUploadResult"
+        $PRESCRIPTION_BACKUP_FAILED = $true
+    }
+}
+
 # Clean up old local backups (keep last N)
 Write-Log "Cleaning up old local backups..."
 $localBackups = Get-ChildItem -Path $BACKUP_DIR -Filter "pharmacy_backup_*.sql.gz" | Sort-Object LastWriteTime -Descending
@@ -157,6 +225,28 @@ if ($localBackups.Count -gt $KEEP_LOCAL_BACKUPS) {
     $localBackups | Select-Object -Skip $KEEP_LOCAL_BACKUPS | ForEach-Object {
         Remove-Item $_.FullName -Force
         Write-Log "Deleted old local backup: $($_.Name)"
+    }
+}
+
+if ($PRESCRIPTION_ARCHIVE_PATH) {
+    $localPrescriptionArchives = @(Get-ChildItem -Path $BACKUP_DIR -Filter "prescriptions_backup_*.zip" | Sort-Object LastWriteTime -Descending)
+    if ($localPrescriptionArchives.Count -gt $KEEP_LOCAL_PRESCRIPTION_ARCHIVES) {
+        $localPrescriptionArchives | Select-Object -Skip $KEEP_LOCAL_PRESCRIPTION_ARCHIVES | ForEach-Object {
+            Remove-Item $_.FullName -Force
+            Write-Log "Deleted old local prescription archive: $($_.Name)"
+        }
+    }
+
+    if (-not $PRESCRIPTION_BACKUP_FAILED) {
+        $PRESCRIPTION_GDRIVE_PATH = "${GDRIVE_REMOTE}:${GDRIVE_FOLDER}/${PRESCRIPTION_GDRIVE_SUBFOLDER}/"
+        $gdrivePrescriptionArchives = @(& rclone lsf $PRESCRIPTION_GDRIVE_PATH --files-only 2>$null | Where-Object { $_ -match '^prescriptions_backup_\d{8}_\d{6}\.zip$' } | Sort-Object -Descending)
+        $prescriptionListingExitCode = $LASTEXITCODE
+        if ($prescriptionListingExitCode -eq 0 -and $gdrivePrescriptionArchives.Count -gt $KEEP_GDRIVE_PRESCRIPTION_ARCHIVES) {
+            $gdrivePrescriptionArchives | Select-Object -Skip $KEEP_GDRIVE_PRESCRIPTION_ARCHIVES | ForEach-Object {
+                & rclone deletefile "${PRESCRIPTION_GDRIVE_PATH}$_"
+                Write-Log "Deleted old Google Drive prescription archive: $_"
+            }
+        }
     }
 }
 
@@ -175,5 +265,10 @@ Write-Log "=========================================="
 
 # Clear password
 $env:PGPASSWORD = ""
+
+if ($PRESCRIPTION_BACKUP_FAILED) {
+    Write-Log "Backup task finished with a prescription backup error."
+    exit 1
+}
 
 exit 0

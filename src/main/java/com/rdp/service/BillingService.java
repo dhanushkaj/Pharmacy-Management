@@ -73,6 +73,7 @@ public class BillingService {
     private final StockMovementService stockMovementService;
     private final AuditTrailService auditTrailService;
     private final BillingReturnRecordRepository billingReturnRecordRepo;
+    private final BillingPrescriptionService billingPrescriptionService;
 
         @Transactional
         public void deleteBilling(Long billingId) {
@@ -104,6 +105,7 @@ public class BillingService {
                         });
                 }
 
+                billingPrescriptionService.deleteForBilling(billingId);
                 billingRepo.delete(billing);
                 log.info("Deleted billing and restored inventory: billingId={} billingNumber={}", billing.getBillingId(), billing.getBillingNumber());
         }
